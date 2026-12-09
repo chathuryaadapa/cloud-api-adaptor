@@ -104,6 +104,26 @@ func TestProviderRootDiskSizeWired(t *testing.T) {
 	assert.Equal(t, uint64(30), p.serviceConfig.RootDiskSize)
 }
 
+func TestRedactURI(t *testing.T) {
+	tests := []struct {
+		name string
+		uri  string
+		want string
+	}{
+		{"no credentials", "qemu+ssh://root@192.168.122.1/system?no_verify=1", "qemu+ssh://root@192.168.122.1/system?no_verify=1"},
+		{"password masked", "qemu+ssh://user:s3cret@host/system", "qemu+ssh://user:xxxxx@host/system"},
+		{"local socket", "qemu:///system", "qemu:///system"},
+		{"unparsable", "qemu+ssh://user:pa ss@host:bad/system", "<invalid URI>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := redactURI(tt.uri)
+			assert.Equal(t, tt.want, got)
+			assert.NotContains(t, got, "s3cret")
+		})
+	}
+}
+
 func TestNewProvider(t *testing.T) {
 	t.Run("invalid URI", func(t *testing.T) {
 		config := newTestConfig(withURI(testInvalidURI))

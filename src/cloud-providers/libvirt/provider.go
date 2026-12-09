@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/netip"
+	"net/url"
 	"os"
 
 	provider "github.com/confidential-containers/cloud-api-adaptor/src/cloud-providers"
@@ -26,9 +27,21 @@ type libvirtProvider struct {
 	serviceConfig *Config
 }
 
+// redactURI masks any password embedded in a libvirt connection URI so it can
+// be logged safely. An unparsable URI is replaced entirely.
+func redactURI(uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil {
+		return "<invalid URI>"
+	}
+	return u.Redacted()
+}
+
 func NewProvider(config *Config) (provider.Provider, error) {
 
-	logger.Printf("libvirt config: %#v", config)
+	loggedConfig := *config
+	loggedConfig.URI = redactURI(config.URI)
+	logger.Printf("libvirt config: %#v", loggedConfig)
 
 	libvirtClient, err := NewLibvirtClient(*config)
 	if err != nil {
@@ -96,7 +109,6 @@ func (p *libvirtProvider) CreateInstance(ctx context.Context, podName, sandboxID
 		logger.Printf("Attaching %d CSI data disk(s) to PodVM", len(dataDisks))
 	}
 
-	// TODO: Specify the maximum instance name length in Libvirt
 	vm := &vmConfig{name: instanceName, cpu: instanceVCPUs, mem: instanceMemory, rootDiskSize: p.serviceConfig.RootDiskSize, userData: userData, firmware: p.serviceConfig.Firmware, cpuset: p.serviceConfig.CPUSet, volName: volName, dataDisks: dataDisks}
 
 	if p.serviceConfig.DisableCVM {
