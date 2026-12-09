@@ -142,6 +142,37 @@ NAME          HANDLER       AGE
 kata-remote   kata-remote   7m18s
 ```
 
+## Configuring the libvirt provider
+
+The cloud-api-adaptor `libvirt` provider is configured through the `peer-pods-cm` ConfigMap (environment variables) or,
+when running the binary directly, through the equivalent command-line flags.
+
+| Environment variable      | Flag               | Default                                          | Description |
+|---------------------------|--------------------|--------------------------------------------------|-------------|
+| `LIBVIRT_URI`             | `-uri`             | `qemu+ssh://root@192.168.122.1/system?no_verify=1` | libvirt connection URI |
+| `LIBVIRT_POOL`            | `-pool-name`       | `default`                                        | Storage pool holding the Pod VM volumes |
+| `LIBVIRT_NET`             | `-network-name`    | `default`                                        | libvirt network the Pod VMs attach to |
+| `LIBVIRT_VOL_NAME`        | `-vol-name`        | `podvm-base.qcow2`                               | Base Pod VM image volume. Can be overridden per pod with the image annotation |
+| `LIBVIRT_CPU`             | `-cpu`             | `2`                                              | Default number of vCPUs |
+| `LIBVIRT_MEMORY`          | `-memory`          | `8192`                                           | Default memory in MiB |
+| `LIBVIRT_CPUSET`          | `-cpuset`          | _(empty, no pinning)_                            | Host CPUs to pin the vCPUs to, e.g. `0,2,4,6`, `0-3` or `0-3,8,10-12` |
+| `LIBVIRT_ROOT_DISK_SIZE`  | `-root-disk-size`  | `10`                                             | Pod VM root disk size in GiB. See the note below |
+| `LIBVIRT_EFI_FIRMWARE`    | `-firmware`        | `/usr/share/OVMF/OVMF_CODE_4M.fd`                | Path to the OVMF firmware on the libvirt host |
+| `LIBVIRT_LAUNCH_SECURITY` | `-launch-security` | _(empty, auto-detect)_                           | Launch security for confidential VMs. Only `s390-pv` is supported |
+| `DISABLECVM`              | `-disable-cvm`     | `true`                                           | Use non-confidential VMs for Pod VMs |
+
+> **Note**
+> * The root disk is a qcow2 overlay on top of the base image volume, so it can never be smaller than the base image.
+>   A `LIBVIRT_ROOT_DISK_SIZE` smaller than the base image is silently raised to the image size. An unparsable value
+>   falls back to the default.
+> * `-data-dir` is deprecated and has no effect. It is only accepted for backward compatibility.
+
+### Persistent volumes (CSI data disks)
+
+When a pod requests cloud volumes, the provider attaches each volume to the Pod VM as an additional raw `virtio` disk.
+Disks are tagged with the serial `caa-csi-<N>` so that inside the Pod VM they can be found under
+`/dev/disk/by-id/virtio-caa-csi-<N>`. Data disks are never deleted together with the Pod VM.
+
 # Create a sample peer-pods pod
 
 At this point everything should be fine to get a sample Pod created. Let's first list the running VMs so that we can later check
