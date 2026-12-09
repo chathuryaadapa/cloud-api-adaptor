@@ -48,7 +48,7 @@ func (*Manager) ParseCmd(flags *flag.FlagSet) {
 	reg.Uint64WithEnv(&libvirtcfg.RootDiskSize, "root-disk-size", defaultRootDiskSize, "LIBVIRT_ROOT_DISK_SIZE", "Root disk size in GiB for the podVM")
 
 	// Flags without environment variable support (pass empty string for envVarName)
-	reg.StringWithEnv(&libvirtcfg.DataDir, "data-dir", defaultDataDir, "", "libvirt storage dir")
+	reg.StringWithEnv(&libvirtcfg.DataDir, "data-dir", defaultDataDir, "", "Deprecated: unused, kept for backward compatibility and will be removed in a future release")
 	reg.BoolWithEnv(&libvirtcfg.DisableCVM, "disable-cvm", true, "DISABLECVM", "Use non-CVMs for peer pods")
 }
 

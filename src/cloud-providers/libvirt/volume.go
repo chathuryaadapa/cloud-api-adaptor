@@ -306,7 +306,7 @@ func createVolume(ctx context.Context, volName string, volSizeGiB uint64, baseVo
 		return fmt.Errorf("error retrieving volume key: %w", err)
 	}
 
-	logger.Printf("Uploaded volume key %s", key)
+	logger.Printf("Created volume %s with key %s", volName, key)
 	return nil
 
 }
