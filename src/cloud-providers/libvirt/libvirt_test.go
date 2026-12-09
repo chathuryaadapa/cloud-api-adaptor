@@ -317,13 +317,15 @@ func TestGetDeletableDiskPaths(t *testing.T) {
 
 func TestDataDisksToVirtio(t *testing.T) {
 	t.Run("empty list returns nil", func(t *testing.T) {
-		disks := dataDisksToVirtio(nil, 'b', false)
+		disks, err := dataDisksToVirtio(nil, 'b', false)
+		require.NoError(t, err)
 		assert.Nil(t, disks)
 	})
 
 	t.Run("generates correct disk elements starting at vdb", func(t *testing.T) {
 		paths := []string{"/data/vol-1.raw", "/data/vol-2.raw"}
-		disks := dataDisksToVirtio(paths, 'b', false)
+		disks, err := dataDisksToVirtio(paths, 'b', false)
+		require.NoError(t, err)
 		require.Len(t, disks, 2)
 
 		assert.Equal(t, "vdb", disks[0].Target.Dev)
@@ -340,7 +342,8 @@ func TestDataDisksToVirtio(t *testing.T) {
 
 	t.Run("s390x starts at vdc with IOMMU on", func(t *testing.T) {
 		paths := []string{"/data/vol-1.raw", "/data/vol-2.raw"}
-		disks := dataDisksToVirtio(paths, 'c', true)
+		disks, err := dataDisksToVirtio(paths, 'c', true)
+		require.NoError(t, err)
 		require.Len(t, disks, 2)
 
 		assert.Equal(t, "vdc", disks[0].Target.Dev)
@@ -355,10 +358,34 @@ func TestDataDisksToVirtio(t *testing.T) {
 		for i := range paths {
 			paths[i] = fmt.Sprintf("/data/vol-%d.raw", i)
 		}
-		disks := dataDisksToVirtio(paths, 'b', false)
+		disks, err := dataDisksToVirtio(paths, 'b', false)
+		require.NoError(t, err)
 		assert.Equal(t, "vdb", disks[0].Target.Dev)
 		assert.Equal(t, "vdc", disks[1].Target.Dev)
 		assert.Equal(t, "vdd", disks[2].Target.Dev)
+	})
+
+	t.Run("exactly filling all slots succeeds", func(t *testing.T) {
+		// 'c'..'z' is 24 slots
+		paths := make([]string, 24)
+		for i := range paths {
+			paths[i] = fmt.Sprintf("/data/vol-%d.raw", i)
+		}
+		disks, err := dataDisksToVirtio(paths, 'c', true)
+		require.NoError(t, err)
+		require.Len(t, disks, 24)
+		assert.Equal(t, "vdz", disks[23].Target.Dev)
+	})
+
+	t.Run("more disks than slots returns an error", func(t *testing.T) {
+		paths := make([]string, 25)
+		for i := range paths {
+			paths[i] = fmt.Sprintf("/data/vol-%d.raw", i)
+		}
+		disks, err := dataDisksToVirtio(paths, 'c', true)
+		require.Error(t, err)
+		assert.Nil(t, disks)
+		assert.Contains(t, err.Error(), "25 CSI data disks requested but only 24")
 	})
 }
 
@@ -425,6 +452,71 @@ func TestCreateDomainXMLWithDataDisks(t *testing.T) {
 		assert.Equal(t, "caa-csi-0", domain.Devices.Disks[2].Serial)
 		assert.Equal(t, "caa-csi-1", domain.Devices.Disks[3].Serial)
 		assert.Equal(t, "on", domain.Devices.Disks[2].Driver.IOMMU)
+	})
+}
+
+func TestCreateDomainXMLTooManyDataDisks(t *testing.T) {
+	paths := make([]string, 30)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("/data/vol-%d.raw", i)
+	}
+
+	t.Run("s390x", func(t *testing.T) {
+		mockCaps := createMockCaps(archS390x, "/usr/bin/qemu-system-s390x", libvirtxml.CapsGuestMachine{
+			Name: "s390-ccw-virtio", Canonical: "s390-ccw-virtio-rhel9.0.0",
+		})
+		client := &libvirtClient{caps: mockCaps, networkName: testNetworkName}
+		cfg := createTestDomainConfig("test-s390x-many", 2, 2048, testNetworkName, testCiDataISO)
+		cfg.dataDisks = paths
+
+		_, err := createDomainXMLs390x(client, cfg, &vmConfig{})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "virtio slots available")
+	})
+
+	t.Run("x86_64", func(t *testing.T) {
+		mockCaps := createMockCaps(archX86_64, "/usr/bin/qemu-system-x86_64")
+		client := &libvirtClient{caps: mockCaps, networkName: testNetworkName}
+		cfg := createTestDomainConfig("test-x86-many", 2, 2048, testNetworkName, testCiDataISO)
+		cfg.dataDisks = paths
+
+		_, err := createDomainXMLx86_64(client, cfg, &vmConfig{launchSecurityType: NoLaunchSecurity})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "virtio slots available")
+	})
+
+	t.Run("aarch64", func(t *testing.T) {
+		mockCaps := createMockCaps(archAArch64, "/usr/bin/qemu-system-aarch64", libvirtxml.CapsGuestMachine{
+			Name: "virt", Canonical: "virt-4.2",
+		})
+		client := &libvirtClient{caps: mockCaps, networkName: testNetworkName}
+		cfg := createTestDomainConfig("test-aarch64-many", 2, 2048, testNetworkName, testCloudInitISO)
+		cfg.dataDisks = paths
+
+		_, err := createDomainXMLaarch64(client, cfg, &vmConfig{})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "virtio slots available")
+	})
+}
+
+func TestCreateDomainXMLaarch64LaunchSecurity(t *testing.T) {
+	mockCaps := createMockCaps(archAArch64, "/usr/bin/qemu-system-aarch64", libvirtxml.CapsGuestMachine{
+		Name: "virt", Canonical: "virt-4.2",
+	})
+	client := &libvirtClient{caps: mockCaps, networkName: testNetworkName}
+	cfg := createTestDomainConfig("test-aarch64-ls", 2, 2048, testNetworkName, testCloudInitISO)
+
+	t.Run("no launch security is accepted", func(t *testing.T) {
+		domain, err := createDomainXMLaarch64(client, cfg, &vmConfig{launchSecurityType: NoLaunchSecurity})
+		require.NoError(t, err)
+		assert.Nil(t, domain.LaunchSecurity)
+	})
+
+	t.Run("s390-pv is rejected", func(t *testing.T) {
+		domain, err := createDomainXMLaarch64(client, cfg, &vmConfig{launchSecurityType: S390PV})
+		require.Error(t, err)
+		assert.Nil(t, domain)
+		assert.Contains(t, err.Error(), "not supported for aarch64")
 	})
 }
 

@@ -173,11 +173,12 @@ func getCanonicalMachineName(caps *libvirtxml.Caps, arch string, virttype string
 // startDev is the first device letter to use (e.g. 'c' produces vdc, vdd, ...).
 // When enableIOMMU is true the driver sets iommu=on, matching other virtio
 // devices on s390x/aarch64.
-func dataDisksToVirtio(paths []string, startDev byte, enableIOMMU bool) []libvirtxml.DomainDisk {
+// It returns an error if there are more disks than free device names
+// (startDev..z), rather than silently dropping volumes.
+func dataDisksToVirtio(paths []string, startDev byte, enableIOMMU bool) ([]libvirtxml.DomainDisk, error) {
 	maxDisks := int('z') - int(startDev) + 1
 	if len(paths) > maxDisks {
-		logger.Printf("WARNING: %d CSI data disks requested but only %d virtio slots available (vd%c-vdz), capping", len(paths), maxDisks, startDev)
-		paths = paths[:maxDisks]
+		return nil, fmt.Errorf("%d CSI data disks requested but only %d virtio slots available (vd%c-vdz)", len(paths), maxDisks, startDev)
 	}
 	var disks []libvirtxml.DomainDisk
 	for i, path := range paths {
@@ -196,7 +197,7 @@ func dataDisksToVirtio(paths []string, startDev byte, enableIOMMU bool) []libvir
 			Serial: fmt.Sprintf("%s%d", csiDataDiskSerialPrefix, i),
 		})
 	}
-	return disks
+	return disks, nil
 }
 
 func createDomainXMLs390x(client *libvirtClient, cfg *domainConfig, vm *vmConfig) (*libvirtxml.Domain, error) {
@@ -325,7 +326,11 @@ func createDomainXMLs390x(client *libvirtClient, cfg *domainConfig, vm *vmConfig
 	}
 
 	// s390x: boot=vda, cidata=vdb — data disks start at vdc
-	domain.Devices.Disks = append(domain.Devices.Disks, dataDisksToVirtio(cfg.dataDisks, 'c', true)...)
+	dataDisks, err := dataDisksToVirtio(cfg.dataDisks, 'c', true)
+	if err != nil {
+		return nil, err
+	}
+	domain.Devices.Disks = append(domain.Devices.Disks, dataDisks...)
 
 	switch vm.launchSecurityType {
 	case S390PV:
@@ -424,7 +429,11 @@ func createDomainXMLx86_64(client *libvirtClient, cfg *domainConfig, vm *vmConfi
 	}
 
 	// x86_64: boot=sda (sata), cidata=hda/sdb (ide/sata) — no virtio conflict
-	domain.Devices.Disks = append(domain.Devices.Disks, dataDisksToVirtio(cfg.dataDisks, 'b', false)...)
+	dataDisks, err := dataDisksToVirtio(cfg.dataDisks, 'b', false)
+	if err != nil {
+		return nil, err
+	}
+	domain.Devices.Disks = append(domain.Devices.Disks, dataDisks...)
 
 	switch l := vm.launchSecurityType; l {
 	case NoLaunchSecurity:
@@ -542,8 +551,18 @@ func createDomainXMLaarch64(client *libvirtClient, cfg *domainConfig, vm *vmConf
 	}
 
 	// aarch64: boot=vda (virtio), cidata=sda (scsi) — data disks start at vdb
-	domain.Devices.Disks = append(domain.Devices.Disks, dataDisksToVirtio(cfg.dataDisks, 'b', true)...)
-	return domain, nil
+	dataDisks, err := dataDisksToVirtio(cfg.dataDisks, 'b', true)
+	if err != nil {
+		return nil, err
+	}
+	domain.Devices.Disks = append(domain.Devices.Disks, dataDisks...)
+
+	switch l := vm.launchSecurityType; l {
+	case NoLaunchSecurity:
+		return domain, nil
+	default:
+		return nil, fmt.Errorf("launch security type %s is not supported for aarch64", l)
+	}
 }
 
 // createDomainXML detects the machine type of the libvirt host and will return a libvirt XML for that machine type
