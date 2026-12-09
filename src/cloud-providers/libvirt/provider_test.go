@@ -8,6 +8,8 @@ package libvirt
 import (
 	"context"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
 
 	provider "github.com/confidential-containers/cloud-api-adaptor/src/cloud-providers"
@@ -222,6 +224,54 @@ func TestDeleteInstanceEmptyID(t *testing.T) {
 	err := p.DeleteInstance(context.Background(), "")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "empty instanceID")
+}
+
+func TestResolveDataDisks(t *testing.T) {
+	dir := t.TempDir()
+	disk1 := filepath.Join(dir, "vol-1.raw")
+	disk2 := filepath.Join(dir, "vol-2.raw")
+	require.NoError(t, os.WriteFile(disk1, nil, 0o600))
+	require.NoError(t, os.WriteFile(disk2, nil, 0o600))
+
+	t.Run("no volumes", func(t *testing.T) {
+		disks, err := resolveDataDisks(nil)
+		require.NoError(t, err)
+		assert.Empty(t, disks)
+	})
+
+	t.Run("empty DiskID is skipped", func(t *testing.T) {
+		disks, err := resolveDataDisks([]provider.CloudVolume{{DiskID: ""}, {DiskID: disk1}})
+		require.NoError(t, err)
+		assert.Equal(t, []string{disk1}, disks)
+	})
+
+	t.Run("order is preserved", func(t *testing.T) {
+		disks, err := resolveDataDisks([]provider.CloudVolume{{DiskID: disk2}, {DiskID: disk1}})
+		require.NoError(t, err)
+		assert.Equal(t, []string{disk2, disk1}, disks)
+	})
+
+	t.Run("missing path returns an error", func(t *testing.T) {
+		missing := filepath.Join(dir, "does-not-exist.raw")
+		disks, err := resolveDataDisks([]provider.CloudVolume{{DiskID: disk1}, {DiskID: missing}})
+		require.Error(t, err)
+		assert.Nil(t, disks)
+		assert.Contains(t, err.Error(), "not accessible")
+		assert.Contains(t, err.Error(), missing)
+	})
+}
+
+func TestCreateInstanceInaccessibleVolume(t *testing.T) {
+	// The volume check happens before any libvirt call, so no libvirt
+	// connection is needed.
+	p := &libvirtProvider{serviceConfig: newTestConfig()}
+	spec := provider.InstanceTypeSpec{
+		Volumes: []provider.CloudVolume{{DiskID: filepath.Join(t.TempDir(), "missing.raw")}},
+	}
+
+	_, err := p.CreateInstance(context.Background(), testPodName, testSandboxID, &MockCloudConfigGenerator{userData: "x"}, spec)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not accessible")
 }
 
 func TestCreateInstanceCloudConfigError(t *testing.T) {

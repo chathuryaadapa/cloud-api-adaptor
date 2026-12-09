@@ -26,6 +26,23 @@ type libvirtProvider struct {
 	serviceConfig *Config
 }
 
+// resolveDataDisks returns the paths of the CSI data disks to attach to the
+// Pod VM. Volumes without a DiskID are skipped; every other path must be
+// accessible, otherwise an error is returned.
+func resolveDataDisks(volumes []provider.CloudVolume) ([]string, error) {
+	var dataDisks []string
+	for _, vol := range volumes {
+		if vol.DiskID == "" {
+			continue
+		}
+		if _, err := os.Stat(vol.DiskID); err != nil {
+			return nil, fmt.Errorf("CSI volume %s not accessible: %w", vol.DiskID, err)
+		}
+		dataDisks = append(dataDisks, vol.DiskID)
+	}
+	return dataDisks, nil
+}
+
 func NewProvider(config *Config) (provider.Provider, error) {
 
 	logger.Printf("libvirt config: %#v", config)
@@ -82,15 +99,9 @@ func (p *libvirtProvider) CreateInstance(ctx context.Context, podName, sandboxID
 	volName := resolveVolName(p.serviceConfig.VolName, spec.Image)
 	logger.Printf("Choosing %s as libvirt volume for the PodVM image", volName)
 
-	var dataDisks []string
-	for _, vol := range spec.Volumes {
-		if vol.DiskID == "" {
-			continue
-		}
-		if _, err := os.Stat(vol.DiskID); err != nil {
-			return nil, fmt.Errorf("CSI volume %s not accessible: %w", vol.DiskID, err)
-		}
-		dataDisks = append(dataDisks, vol.DiskID)
+	dataDisks, err := resolveDataDisks(spec.Volumes)
+	if err != nil {
+		return nil, err
 	}
 	if len(dataDisks) > 0 {
 		logger.Printf("Attaching %d CSI data disk(s) to PodVM", len(dataDisks))
